@@ -1,4 +1,5 @@
 import { normalizeGarrisonRecord } from './garrison-view.js'
+import { decodeGarrisonCareer } from './garrison-career.js'
 import { withRequestTimeout } from './request-timeout.js'
 
 const origin = 'https://zonai.skland.com'
@@ -29,7 +30,7 @@ export class Skland {
         this.refreshing = null
     }
 
-    async send(path, { token = '', uid, params } = {}) {
+    async send(path, { token = '', uid, params, transformed = false } = {}) {
         const query = new URLSearchParams(params).toString()
         const timestamp = String(Math.floor(Date.now() / 1000))
         const headers = await signRequest(token, path, query, timestamp)
@@ -37,7 +38,8 @@ export class Skland {
             const response = await fetch(origin + path + (query ? '?' + query : ''), {
                 headers: {
                     ...headers, cred: this.cred, ...(token ? { token } : {}),
-                    ...(uid ? { 'sk-game-role': `1_${uid}_0` } : {})
+                    ...(uid ? { 'sk-game-role': `1_${uid}_0` } : {}),
+                    ...(transformed ? { 'x-transformed': 'base64' } : {})
                 },
                 signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
             }).catch(() => { throw new Error('无法连接森空岛，请检查网络后重试。') })
@@ -96,6 +98,12 @@ export class Skland {
         if (seasonId) params.seasonId = seasonId
         if (versionId) params.versionId = versionId
         return this.get('/api/v1/game/garrison/guide/resource', { uid, params })
+    }
+
+    async career(uid, activityId) {
+        return decodeGarrisonCareer(await this.get('/api/ms/game/arknights/garrison/info', {
+            params: { uid, activityId }, transformed: true
+        }))
     }
 
     async history(uid, seasonId) {

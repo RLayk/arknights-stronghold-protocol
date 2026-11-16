@@ -1,8 +1,9 @@
 import { domToBlob } from '/vendor/modern-screenshot.mjs'
 import { withRequestTimeout } from './request-timeout.js'
+import { statisticsExportView } from './views.js'
 
 const titles = { history: '战绩列表', detail: '对局详情', statistics: '赛季统计' }
-const excluded = '.export-button, .detail-actions, .detail-tip, #query-status, #export-status, #detail-export-status, .pager button, #refresh'
+const excluded = '.export-button, .detail-actions, .detail-tip, #query-status, #export-status, #detail-export-status, .pager button, #refresh, .stat-provenance'
 const transparentPixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
 async function embedImage(value) {
@@ -25,6 +26,23 @@ async function embedImage(value) {
 }
 
 export async function downloadShareImage({ kind, source, page }) {
+    if (kind !== 'statistics' || !matchMedia('(max-width: 720px)').matches) {
+        return downloadSnapshot({ kind, source, page })
+    }
+    const staging = document.createElement('div')
+    staging.className = 'statistics-export-staging'
+    staging.inert = true
+    const snapshot = statisticsExportView(source)
+    staging.append(snapshot)
+    document.body.append(staging)
+    try {
+        await downloadSnapshot({ kind, source: snapshot, page })
+    } finally {
+        staging.remove()
+    }
+}
+
+async function downloadSnapshot({ kind, source, page }) {
     await document.fonts.ready
     await Promise.all([...source.querySelectorAll('img')].map(image => {
         image.loading = 'eager'

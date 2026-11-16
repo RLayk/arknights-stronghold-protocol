@@ -6,6 +6,7 @@ import { bindDetailTooltips } from './detail-tooltips.js'
 import { playerIdentity } from './player.js'
 import { downloadShareImage } from './share-image.js'
 import { withRequestTimeout } from './request-timeout.js'
+import { normalizeGarrisonCareer } from './garrison-career.js'
 
 const bindingMessage = $('binding-message')
 const queryStatus = $('query-status')
@@ -99,6 +100,7 @@ function setTab() {
         else $(id).removeAttribute('aria-current')
     }
     renderResults()
+    void loadCareer()
 }
 
 function openRecord(record) {
@@ -120,9 +122,12 @@ function changePage(value) {
 
 function renderResults() {
     const stats = location.hash === '#statistics'
+    const career = history?.career
     renderPlayer()
     results.setAttribute('aria-busy', String(querying))
-    viewExport.hidden = !account || querying || (stats ? !history?.statistics?.summary.total : !history?.records?.length)
+    viewExport.hidden = !account || querying || (stats
+        ? career?.status === 'loading' || !(history?.statistics?.summary.total || career?.data)
+        : !history?.records?.length)
     viewExport.setAttribute('aria-label', stats ? '导出赛季统计图片' : '导出本页战绩图片')
     if (!account && !pendingAccount) {
         const link = node('a', 'text-link', '前往绑定')
@@ -133,7 +138,7 @@ function renderResults() {
     } else if (querying || pendingAccount) {
         results.replaceChildren(loading())
     } else if (stats && history?.statistics) {
-        results.replaceChildren(statisticsView(history.statistics.summary, history.statistics.notice))
+        results.replaceChildren(statisticsView(history.statistics.summary, history.statistics.notice, career))
     } else if (history?.records) {
         results.replaceChildren(historyView(history.records, page, changePage, openRecord))
     } else {
@@ -142,6 +147,26 @@ function renderResults() {
         retry.addEventListener('click', () => loadHistory())
         results.replaceChildren(emptyState('暂时无法读取战绩', '刷新可重新向森空岛查询。', retry))
     }
+}
+
+async function loadCareer() {
+    if (location.hash !== '#statistics' || querying || !account || !history?.resource ||
+        history.career || !bindingStillCurrent(account)) return
+    const session = account
+    const { client, uid } = session
+    const selectedSeason = seasonId
+    const { resource } = history
+    const career = { status: 'loading' }
+    history.career = career
+    renderResults()
+    try {
+        career.data = normalizeGarrisonCareer(await client.career(uid, selectedSeason), resource)
+        career.status = 'ready'
+    } catch {
+        career.status = 'unavailable'
+    }
+    if (history?.career === career && !querying && location.hash === '#statistics' &&
+        session.uid === uid && seasonId === selectedSeason && bindingStillCurrent(session)) renderResults()
 }
 
 async function exportImage(button, message, data) {
@@ -199,6 +224,7 @@ async function loadHistory({ reset = false } = {}) {
     setMessage(queryStatus, '正在同步森空岛战绩…')
     renderResults()
     let resolvedSeason = requestedSeason
+    let resolvedResource
     const isCurrent = () => current === query && account?.uid === uid && bindingStillCurrent(session)
     const isCurrentScope = () => isCurrent() && seasonId === resolvedSeason
     try {
@@ -218,6 +244,7 @@ async function loadHistory({ reset = false } = {}) {
             seasonSelect.replaceChildren()
             throw new Error('所选赛季暂不可查。刷新可重新加载当前赛季。')
         }
+        resolvedResource = resource
         seasonId = resolvedSeason
         updateSeasonOptions(resource)
         saveAccount()
@@ -232,7 +259,7 @@ async function loadHistory({ reset = false } = {}) {
         const statistics = await withStatisticsLock(write => isCurrentScope() &&
             syncStatistics(uid, resolvedSeason, facts, { assets, write }))
         if (!statistics || !isCurrentScope()) return
-        history = { records, statistics }
+        history = { records, statistics, resource }
         page = 1
         setMessage(queryStatus, statistics.notice, !statistics.persisted)
     } catch (error) {
@@ -242,7 +269,9 @@ async function loadHistory({ reset = false } = {}) {
             const statistics = await withStatisticsLock(() => isCurrentScope() &&
                 syncStatistics(uid, resolvedSeason, [], { readOnly: true }))
             if (!isCurrentScope()) return
-            if (statistics?.summary.total || statistics?.notice) history = { statistics }
+            if (statistics && (statistics.summary.total || statistics.notice || resolvedResource)) {
+                history = { statistics, resource: resolvedResource }
+            }
         }
         setMessage(queryStatus, error.message, true)
     } finally {
@@ -251,6 +280,7 @@ async function loadHistory({ reset = false } = {}) {
             $('refresh').disabled = false
             seasonSelect.disabled = seasonSelect.options.length === 0
             renderResults()
+            void loadCareer()
         }
     }
 }

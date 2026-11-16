@@ -5,6 +5,7 @@ import md5 from 'js-md5'
 import { createQrAuth } from '../lib/qr-auth.js'
 import { AccountError, Skland, signRequest } from '../public/skland.js'
 import { mergeStatistics } from '../public/local-data.js'
+import { normalizeGarrisonCareer } from '../public/garrison-career.js'
 
 test('browser signatures match the plugin for refresh and a signed history query', async () => {
     globalThis.md5 = md5
@@ -61,6 +62,37 @@ test('statistics survive a rolling history window and keep zero values', () => {
     assert.deepEqual(updated.summary.difficulties.map(row => row.label), ['规程等级 9–14', '绝境模拟'])
     assert.doesNotMatch(JSON.stringify(updated.snapshot), /chessSquad|test-only/)
     assert.deepEqual(mergeStatistics('act3autochess', updated.snapshot, []).summary, updated.summary)
+})
+
+test('official career request decodes UTF-8, keeps zero titles and renders all six axes', async t => {
+    globalThis.md5 = md5
+    const client = new Skland('example-cred')
+    client.getToken = async () => 'example-api-token'
+    const content = Buffer.from(JSON.stringify({ career: {
+        bandBadges: [{ id: 'band_a', masterVictor: true }, { id: 'missing', masterVictor: false }],
+        titleTypeCnt: { COIN: 0, KILL: 7, DAMAGE: 2, BOND: 3, CHAR: 4, EQUIP: 5 },
+        normalTitles: [{ name: '称号甲', count: 0, picId: 'comment_1' }], specialTitles: [{ name: '趣味甲', count: 2 }]
+    } })).toString('base64')
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        const request = new URL(url)
+        assert.equal(request.origin, 'https://zonai.skland.com')
+        assert.equal(request.pathname, '/api/ms/game/arknights/garrison/info')
+        assert.deepEqual(Object.fromEntries(request.searchParams), { uid: '1234', activityId: 'season' })
+        assert.equal(options.headers['x-transformed'], 'base64')
+        assert.equal(options.headers['sk-game-role'], undefined)
+        return Response.json({ code: 0, data: { content } })
+    })
+    const data = normalizeGarrisonCareer(await client.career('1234', 'season'), {
+        strategies: [{ strategyId: 'band_a', name: '示例策略' }]
+    })
+    assert.deepEqual(data.badges.map(badge => [badge.name, badge.plated]), [['示例策略', true], ['missing', false]])
+    assert.deepEqual(data.chart.axes.map(axis => axis.count), [0, 7, 2, 3, 4, 5])
+    assert.equal(data.chart.total, 21)
+    assert.equal(data.chart.axes[0].fill, '')
+    assert.match(data.chart.axes[1].fill, /^[\d.]+,106\.67 /)
+    assert.equal(data.chart.axes[1].rotation, 60)
+    assert.equal(data.titleLists[0].entries[0].count, 0)
+    assert.equal(data.titleLists[1].entries[0].name, '趣味甲')
 })
 
 test('QR tickets are signed, expire, and complete the expected official exchange', async () => {

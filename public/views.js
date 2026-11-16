@@ -84,6 +84,7 @@ function recordRow(record, onOpen) {
     const button = node('button', 'record', node('span', '', summary, meta), node('span', 'record-end', roster, arrow))
     button.type = 'button'
     button.dataset.result = result(record)
+    button.toggleAttribute('data-roster', faces.length > 0)
     button.addEventListener('click', () => onOpen(record))
     return node('li', '', button)
 }
@@ -131,10 +132,13 @@ function statisticsRanking(kind, entries, emptyLabel = '暂无数据') {
     return section
 }
 
-export function statisticsView(stats, notice) {
+function localStatistics(stats, notice) {
     const totals = node('dl', 'stat-totals',
         metric('累计对局', stats.total), metric('模拟成功', stats.wins),
         metric('累计击败', stats.kills), metric('最近奖杯', stats.trophies))
+    for (const amount of totals.querySelectorAll('dd')) {
+        amount.classList.toggle('stat-total-long', amount.textContent.length > 7)
+    }
     const { boss, duration, coverage } = stats
     const sample = reported => `${reported} / ${coverage.total} 局`
     const extra = node('div', 'stat-extra',
@@ -157,14 +161,83 @@ export function statisticsView(stats, notice) {
     const table = rows.length
         ? node('table', 'stat-table', node('caption', 'visually-hidden', '按模式与难度统计'), node('thead', '', head), node('tbody', '', ...rows))
         : node('p', 'stat-note stat-source', '本赛季暂未收录对局。')
-    return node('div', 'statistics', totals, extra,
+    return [totals, extra,
         node('section', 'stat-preferences', node('h3', '', '偏好统计'),
             statisticsRanking('strategy', stats.strategies),
             statisticsRanking('bond', stats.bonds, coverage.bondsReported ? '暂无上榜盟约' : '暂无数据')),
-        table, node('div', 'stat-source',
+        table, node('div', 'stat-source stat-provenance',
             node('p', 'stat-note', '按此浏览器已收录的对局累计。首次同步仅覆盖森空岛当前返回的战绩。'),
-            node('p', 'stat-note', `数据覆盖 · 普通击败 ${sample(stats.killsReported)} · 策略 ${sample(coverage.strategyReported)} · 盟约 ${sample(coverage.bondsReported)}`),
-            ...(notice ? [node('p', 'stat-note stat-warning', notice)] : [])))
+            node('p', 'stat-note', `数据覆盖 · 普通击败 ${sample(stats.killsReported)} · 策略 ${sample(coverage.strategyReported)} · 盟约 ${sample(coverage.bondsReported)}`)),
+        ...(notice ? [node('p', 'stat-note stat-source stat-warning', notice)] : [])]
+}
+
+function svgElement(tag, attributes, label) {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value))
+    if (label !== undefined) element.textContent = label
+    return element
+}
+
+function titleRadar(chart) {
+    const summary = chart.axes.map(axis => `${axis.name} ${value(axis.count)} 次`).join('，')
+    const svg = svgElement('svg', { viewBox: '0 0 400 280', role: 'img', 'aria-label': summary })
+    for (const axis of chart.axes) {
+        const sector = svgElement('g', { transform: `rotate(${axis.rotation} 200 140)` })
+        sector.append(svgElement('polygon', { class: 'title-radar-track', points: chart.track }))
+        if (axis.fill) sector.append(svgElement('polygon', { class: 'title-radar-fill', points: axis.fill }))
+        svg.append(sector,
+            svgElement('text', { class: 'title-radar-label', x: axis.label.x, y: axis.label.y - 3, 'text-anchor': axis.anchor }, axis.name),
+            svgElement('text', { class: 'title-radar-count', x: axis.label.x, y: axis.label.y + 17, 'text-anchor': axis.anchor }, value(axis.count)))
+    }
+    return node('figure', 'title-radar', svg, node('figcaption', 'stat-note', `六类合计 ${value(chart.total)} 次`))
+}
+
+function careerTitles(title, entries) {
+    const list = entries?.length ? node('ul', 'career-title-list', ...entries.map(entry =>
+        node('li', '', node('span', 'career-title-icon', ...imageIf(remoteImage(entry.iconUrl), '')),
+            node('span', '', entry.name), node('strong', '', entry.count > 999 ? '999+' : value(entry.count)))))
+        : node('p', 'stat-note', entries ? '暂无称号。' : '森空岛暂未提供该列表。')
+    return node('section', 'career-titles', node('h4', '', title), list)
+}
+
+function careerView({ status, data }) {
+    if (status !== 'ready') {
+        const note = node('p', 'stat-note career-note', status === 'loading' ? '正在读取森空岛赛季履历…' : '森空岛赛季履历暂不可用。')
+        note.setAttribute('role', 'status')
+        return note
+    }
+    const badges = data.badges?.length ? node('ul', 'career-badge-list', ...data.badges.map(badge =>
+        node('li', '', node('span', 'career-band-icon', ...imageIf(remoteImage(badge.iconUrl), ''),
+            ...imageIf(remoteImage(badge.badgeUrl), '', 'career-badge-mark')),
+        node('span', '', badge.name, ...(badge.plated ? [node('small', 'career-band-plating', '镀层')] : [])))))
+        : node('p', 'stat-note', data.badges ? '本赛季暂无特殊标识策略。' : '森空岛暂未提供特殊标识策略。')
+    return node('div', 'career-statistics',
+        node('section', 'career-block career-badges', node('h3', '', '已获得特殊标识的策略'), badges),
+        node('section', 'career-block career-awards', node('h3', '', '已获得称号'),
+            data.chart ? titleRadar(data.chart) : node('p', 'stat-note', '森空岛暂未提供称号维度。'),
+            node('div', 'career-title-columns', ...data.titleLists.map(({ name, entries }) => careerTitles(name, entries)))))
+}
+
+export function statisticsView(stats, notice, career) {
+    return node('div', 'statistics', ...localStatistics(stats, notice), ...(career ? [careerView(career)] : []))
+}
+
+export function statisticsExportView(ledger) {
+    const copy = selector => [...ledger.querySelectorAll(selector)].map(element => element.cloneNode(true))
+    const season = ledger.querySelector('#season')?.selectedOptions[0]?.label
+    const header = node('header', 'statistics-export-header',
+        node('h2', '', '卫戍协议 · 赛季统计'), ...(season ? [node('p', 'stat-note', season)] : []))
+    const records = node('section', 'statistics-export-column',
+        node('h3', 'statistics-export-heading', '角色与对局'), ...copy('#player-info .player'),
+        ...copy('.statistics > :is(.stat-totals, .stat-extra, .stat-table, .stat-source):not(.stat-provenance)'))
+    const preferences = node('div', 'statistics-export-column', ...copy('.stat-preferences, .career-badges'))
+    const [titles] = copy('.career-awards')
+    const [careerNote] = copy('.career-note')
+    const awards = titles || node('section', '',
+        node('h3', 'statistics-export-heading', '已获得称号'),
+        careerNote || node('p', 'stat-note', '森空岛赛季履历暂不可用。'))
+    return node('div', 'statistics-export', header, records, preferences,
+        node('div', 'statistics-export-column', awards))
 }
 
 function detailIcon(label, url, fallback, { description = '', glow = '' } = {}) {
@@ -232,12 +305,13 @@ function recordOverview(record) {
     return overview
 }
 
-function bondRow(bond) {
-    const state = node('span', 'bond-state', bond.active == null ? '激活状态未知' : bond.active ? '已激活' : '未激活')
-    const row = node('li', 'detail-bond', ...imageIf(remoteImage(bond.iconUrl), ''),
-        node('div', '', node('strong', '', bond.name), state), node('span', 'bond-layer', `${bond.layer} 层`))
-    row.toggleAttribute('data-active', bond.active)
-    return row
+function bondTile(bond) {
+    const state = bond.active == null ? '激活状态未知' : bond.active ? '已激活' : '未激活'
+    const description = [state, bond.description].filter(Boolean).join('\n')
+    const icon = detailIcon(bond.name, bond.iconUrl, bond.name, { description })
+    icon.prepend(...imageIf(remoteImage(bond.frameUrl), '', 'icon-glow bond-frame'))
+    const layers = bond.showLayer ? [node('span', 'bond-layer', bond.layer == null ? '—' : String(bond.layer))] : []
+    return node('li', 'detail-bond', icon, ...layers)
 }
 
 export function detailView(record, asset) {
@@ -245,7 +319,7 @@ export function detailView(record, asset) {
         : node('p', 'detail-empty', '本局无可展示阵容。')
     const rosterHeader = node('div', 'detail-section-heading', node('h3', '', '最终阵容'),
         node('span', '', `${record.operators.length} 名干员`))
-    const bonds = record.bonds.length ? node('ul', 'detail-bonds', ...record.bonds.map(bondRow))
+    const bonds = record.bonds.length ? node('ul', 'detail-bonds', ...record.bonds.map(bondTile))
         : node('p', 'detail-empty', '本局无可展示盟约。')
     const items = record.items.length ? node('div', 'detail-equips', ...record.items.map(equipmentIcon))
         : node('p', 'detail-empty', '本局无可展示装备。')
